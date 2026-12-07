@@ -442,10 +442,9 @@ export function RequirementReviewPage() {
             No requirements are available to review yet
           </h2>
           <p className="mt-1 text-sm">
-            Page text extraction is available. AI requirement extraction remains
-            paused until a provider is selected and its privacy disclosure and
-            consent safeguards are configured. No syllabus content has been sent
-            to an external AI provider.
+            Page text extraction is available. AI requirement extraction may
+            still be disabled or awaiting explicit consent. No requirement
+            becomes a task until you review and explicitly approve it.
           </p>
         </section>
       ) : (

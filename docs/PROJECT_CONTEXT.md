@@ -80,7 +80,8 @@ the browser bundle. The current app uses the declarative React Router
 - Public/auth: `/sign-in`, `/sign-up`, `/auth/forgot-password`,
   `/auth/verify`, `/auth/callback`, and `/auth/reset-password`.
 - Protected: `/dashboard`, `/tasks`, `/tasks/:taskId`,
-  `/tasks/:taskId/edit`, and `/archives`.
+  `/tasks/:taskId/edit`, `/calendar`, `/academic-workspace`, `/archives`,
+  `/documents`, `/documents/:documentId/review`, and `/academic-assistant`.
 
 Email/password and Google sign-in use Supabase Auth and its PKCE session flow.
 The callback uses a fixed application route. The API verifies bearer tokens
@@ -90,10 +91,10 @@ service-role key for student requests. Browser route guards are a user
 experience boundary, not an authorization boundary.
 
 API route groups currently include `/api/health`, `/api/profile`,
-`/api/academic`, and `/api/tasks`. The health endpoint reports process
-availability only. Inputs and cross-package contracts use shared Zod schemas;
-database constraints and protected functions remain authoritative for data
-integrity.
+`/api/academic`, `/api/tasks`, `/api/documents`, and
+`/api/academic-assistant`. The health endpoint reports process availability
+only. Inputs and cross-package contracts use shared Zod schemas; database
+constraints and protected functions remain authoritative for data integrity.
 
 ### Database organization
 
@@ -110,13 +111,36 @@ migration files for exact definitions.
 The user authorized Phase 2.1–2.5 implementation on 2026-11-20. Phase 2.1
 document management and Phase 2.2 local PDF text/OCR processing are present.
 Phase 2.3 now has strict candidate schemas, evidence validation, provider
-abstraction, persistence, and student-review APIs, but no production AI
-provider is configured. Third-party extraction remains disabled until provider
-privacy terms, disclosure, consent capture, and processing configuration are
-resolved. Phase 2.4 review/approval is implemented for persisted candidates;
-Phase 2.5's synthetic baseline and security tests do not establish AI precision
-or recall. See
+abstraction, persistence, student-review APIs, and an OpenAI adapter with
+versioned consent and worker gating. These provider features remain disabled
+by default; no live provider call or real student document was used.
+Third-party extraction remains gated on provider privacy terms, retention,
+processing region, approved disclosure, production configuration, and
+representative quality evaluation. Phase 2.4 review/approval is implemented
+for persisted candidates; Phase 2.5's synthetic baseline and security tests
+do not establish AI precision or recall. See
 [Phase 2 implementation status](testing/PHASE_2_IMPLEMENTATION_STATUS.md).
+
+The source tree now includes a separate student-specific, workspace-wide
+academic assistant with owner-filtered PostgreSQL full-text retrieval,
+purpose-specific consent, citation validation, abstention, and conflict
+responses. The owner reports that production has migrations through
+`20261207000000` applied; this has not been independently verified. The
+owner approved OpenAI for assistant use subject to accurate privacy disclosure
+and explicit student consent. The assistant is disabled by default and is not
+production-ready. A new additive rate-limit migration remains pending.
+Retrieval may search only the
+authenticated student's uploaded materials across years, periods, and
+subjects; internet search is prohibited, and unapproved requirement candidates
+are not confirmed facts. Provider-setting verification, representative quality
+evaluation, and operational deployment checks remain release gates.
+
+PDF remains supported for syllabi, modules, lecture notes, and handouts.
+PPTX support indexes visible slide text with stable slide locators; it does not
+OCR slide images or index notes, comments, or hidden-slide text. Other formats
+require separate value and complexity review. See
+[Phase 2 implementation status](testing/PHASE_2_IMPLEMENTATION_STATUS.md) for
+verification and remaining gates.
 
 ## Accepted development history
 
@@ -236,7 +260,9 @@ refinement stayed within those existing contracts.
   and candidate review infrastructure are present; production requirement
   extraction and representative AI evaluation remain blocked on provider and
   privacy decisions. Phase 2.6 announcement support remains excluded.
-- Phase 3: Workload intelligence.
+- Phase 3: Workload intelligence — a deterministic Dashboard workload overview
+  and protected Calendar deadline view are implemented from existing task data.
+  Predictive forecasting and generated study schedules remain future work.
 - Phase 4: Advanced AI features.
 - Phase 5: Pilot testing and commercialization.
 

@@ -27,11 +27,23 @@ const documentRow = {
   file_size: 1024,
   sha256: "a".repeat(64),
   page_count: 3,
+  unit_type: "page",
+  unit_count: 3,
   processing_status: "uploaded",
   created_at: "2026-11-20T00:00:00.000Z",
   updated_at: "2026-11-20T00:00:00.000Z",
   processing_progress_percent: null,
   processing_error_code: null,
+};
+
+const presentationRow = {
+  ...documentRow,
+  filename: "Lecture slides.pptx",
+  content_type:
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  page_count: 7,
+  unit_type: "slide",
+  unit_count: 7,
 };
 
 function response(payload: unknown, status = 200) {
@@ -65,18 +77,27 @@ function renderDocuments(fetchMock: typeof fetch) {
 }
 
 describe("DocumentsPage", () => {
-  it("shows the private PDF document library and its processing boundary", async () => {
+  it("shows the private academic-material library and processing boundary", async () => {
     renderDocuments(
-      vi.fn().mockImplementation(async (input: RequestInfo | URL) =>
-        String(input).includes("/api/documents")
-          ? response([documentRow])
-          : response({
-              academic_years: [],
-              academic_periods: [],
-              subjects: [],
-              current_academic_period_id: null,
-            }),
-      ),
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/documents/ai-processing/status")
+          return response({
+            enabled: false,
+            provider_category: "openai",
+            model: "gpt-4.1-mini",
+            disclosure_version: "syllabussync-ai-v1",
+            consent_status: null,
+            consented_at: null,
+          });
+        if (url === "/api/documents") return response([documentRow]);
+        return response({
+          academic_years: [],
+          academic_periods: [],
+          subjects: [],
+          current_academic_period_id: null,
+        });
+      }),
     );
 
     expect(await screen.findByText("Syllabus.pdf")).toBeTruthy();
@@ -84,8 +105,9 @@ describe("DocumentsPage", () => {
       screen.getByText("Uploaded · text extraction not started"),
     ).toBeTruthy();
     expect(
-      screen.getByText(/AI requirement extraction is disabled/),
+      screen.getByText(/External AI processing is currently disabled/),
     ).toBeTruthy();
+    expect(screen.getByText(/No active subjects are available/)).toBeTruthy();
   });
 
   it("uploads a PDF through the authenticated API and refreshes the list", async () => {
@@ -111,20 +133,30 @@ describe("DocumentsPage", () => {
               current_academic_period_id: null,
             });
           }
+          if (String(input) === "/api/documents/ai-processing/status") {
+            return response({
+              enabled: false,
+              provider_category: "openai",
+              model: "gpt-4.1-mini",
+              disclosure_version: "syllabussync-ai-v1",
+              consent_status: null,
+              consented_at: null,
+            });
+          }
           return response({ error: "Unexpected request" }, 500);
         },
       );
     renderDocuments(fetchMock);
-    await screen.findByText("You haven’t uploaded a syllabus yet.");
+    await screen.findByText("You haven’t uploaded academic materials yet.");
 
     const file = new File(["%PDF-1.4"], "My syllabus.pdf", {
       type: "application/pdf",
     });
-    fireEvent.change(screen.getByLabelText("PDF file"), {
+    fireEvent.change(screen.getByLabelText("PDF or PPTX file"), {
       target: { files: [file] },
     });
     fireEvent.submit(
-      screen.getByRole("button", { name: "Upload PDF" }).closest("form")!,
+      screen.getByRole("button", { name: "Upload material" }).closest("form")!,
     );
 
     expect(await screen.findByText("Syllabus.pdf")).toBeTruthy();
@@ -136,31 +168,160 @@ describe("DocumentsPage", () => {
     expect(uploadRequest?.body).toBe(file);
     expect(
       await screen.findByText(
-        "Syllabus uploaded. Start text extraction from the document list.",
+        "Academic material uploaded. Start text extraction from the document list.",
       ),
     ).toBeTruthy();
+  });
+
+  it("keeps active subject choices available when AI status cannot load", async () => {
+    const subject = {
+      id: "33333333-3333-4333-8333-333333333333",
+      user_id: "22222222-2222-4222-8222-222222222222",
+      academic_period_id: "44444444-4444-4444-8444-444444444444",
+      name: "Biology",
+      subject_code: null,
+      instructor: null,
+      units: null,
+      schedule_text: null,
+      room: null,
+      is_active: true,
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "2026-11-20T00:00:00.000Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/documents/ai-processing/status")
+          return response({ error: "Unavailable" }, 503);
+        if (url === "/api/documents") return response([]);
+        return response({
+          academic_years: [],
+          academic_periods: [],
+          subjects: [subject],
+          current_academic_period_id: null,
+        });
+      });
+
+    renderDocuments(fetchMock);
+
+    expect(await screen.findByRole("option", { name: "Biology" })).toBeTruthy();
+    expect(
+      screen.getByText(/AI processing settings are currently unavailable/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("Your academic subjects could not be loaded."),
+    ).toBeNull();
+  });
+
+  it("allows uploading without a subject when the workspace request fails", async () => {
+    let uploadRequest: RequestInit | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === "/api/documents" && init?.method === "POST") {
+            uploadRequest = init;
+            return response(documentRow, 201);
+          }
+          if (url === "/api/documents") return response([]);
+          if (url === "/api/academic/workspace")
+            return response({ error: "Unavailable" }, 503);
+          return response({
+            enabled: false,
+            provider_category: "openai",
+            model: "gpt-4.1-mini",
+            disclosure_version: "syllabussync-ai-v1",
+            consent_status: null,
+            consented_at: null,
+          });
+        },
+      );
+
+    renderDocuments(fetchMock);
+    expect(
+      await screen.findByText(/Your subjects could not be loaded/),
+    ).toBeTruthy();
+
+    const file = new File(["%PDF-1.4"], "My syllabus.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(screen.getByLabelText("PDF or PPTX file"), {
+      target: { files: [file] },
+    });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Upload material" }).closest("form")!,
+    );
+
+    expect(
+      await screen.findByText(
+        "Academic material uploaded. Start text extraction from the document list.",
+      ),
+    ).toBeTruthy();
+    expect(uploadRequest?.headers).not.toHaveProperty("X-Subject-Id");
+  });
+
+  it("shows PPTX slide counts and offers the source presentation for download", async () => {
+    renderDocuments(
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/documents/ai-processing/status")
+          return response({
+            enabled: false,
+            provider_category: "openai",
+            model: "gpt-4.1-mini",
+            disclosure_version: "syllabussync-ai-v1",
+            consent_status: null,
+            consented_at: null,
+          });
+        if (url === "/api/documents") return response([presentationRow]);
+        return response({
+          academic_years: [],
+          academic_periods: [],
+          subjects: [],
+          current_academic_period_id: null,
+        });
+      }),
+    );
+
+    expect(await screen.findByText("Lecture slides.pptx")).toBeTruthy();
+    expect(screen.getByText(/7 slides/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download PPTX" })).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Review requirements" }),
+    ).toBeNull();
   });
 
   it("does not call the delete endpoint when the student cancels deletion", async () => {
     const fetchMock = vi
       .fn()
-      .mockImplementation(async (input: RequestInfo | URL) =>
-        String(input).includes("/api/documents")
-          ? response([documentRow])
-          : response({
-              academic_years: [],
-              academic_periods: [],
-              subjects: [],
-              current_academic_period_id: null,
-            }),
-      );
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/documents/ai-processing/status")
+          return response({
+            enabled: false,
+            provider_category: "openai",
+            model: "gpt-4.1-mini",
+            disclosure_version: "syllabussync-ai-v1",
+            consent_status: null,
+            consented_at: null,
+          });
+        if (url === "/api/documents") return response([documentRow]);
+        return response({
+          academic_years: [],
+          academic_periods: [],
+          subjects: [],
+          current_academic_period_id: null,
+        });
+      });
     vi.spyOn(window, "confirm").mockReturnValue(false);
     renderDocuments(fetchMock);
     await screen.findByText("Syllabus.pdf");
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
     ).toBe(false);

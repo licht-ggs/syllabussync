@@ -48,6 +48,8 @@ describe("RequirementReviewPage", () => {
           file_size: 1024,
           sha256: "a".repeat(64),
           page_count: 2,
+          unit_type: "page",
+          unit_count: 2,
           processing_status: "text_extracted",
           created_at: "2026-11-20T00:00:00.000Z",
           updated_at: "2026-11-20T00:00:00.000Z",
@@ -88,7 +90,7 @@ describe("RequirementReviewPage", () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        /No syllabus content has been sent to an external AI provider/,
+        /No requirement becomes a task until you review and explicitly approve it/,
       ),
     ).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(4);

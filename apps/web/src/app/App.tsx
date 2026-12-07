@@ -12,6 +12,9 @@ import { TasksPage } from "../features/tasks/TasksPage";
 import { ArchivesPage } from "../features/dashboard/ArchivesPage";
 import { DocumentsPage } from "../features/documents/DocumentsPage";
 import { RequirementReviewPage } from "../features/documents/RequirementReviewPage";
+import { CalendarPage } from "../features/calendar/CalendarPage";
+import { AcademicWorkspace } from "../features/dashboard/AcademicWorkspace";
+import { AcademicAssistantPage } from "../features/assistant/AcademicAssistantPage";
 import { AppShell } from "./AppShell";
 
 function LoadingPage() {
@@ -82,11 +85,26 @@ export function App() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route
+            path="/academic-workspace"
+            element={
+              <main className="min-h-screen bg-slate-50 px-4 py-8 sm:px-6 lg:px-8">
+                <div className="mx-auto max-w-6xl">
+                  <AcademicWorkspace />
+                </div>
+              </main>
+            }
+          />
           <Route path="/tasks" element={<TasksPage />} />
+          <Route path="/calendar" element={<CalendarPage />} />
           <Route path="/tasks/:taskId" element={<TasksPage />} />
           <Route path="/tasks/:taskId/edit" element={<TasksPage />} />
           <Route path="/archives" element={<ArchivesPage />} />
           <Route path="/documents" element={<DocumentsPage />} />
+          <Route
+            path="/academic-assistant"
+            element={<AcademicAssistantPage />}
+          />
           <Route
             path="/documents/:documentId/review"
             element={<RequirementReviewPage />}

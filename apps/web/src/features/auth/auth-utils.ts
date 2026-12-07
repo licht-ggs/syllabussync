@@ -38,3 +38,15 @@ export function getFieldErrors(error: ZodError): Record<string, string> {
 
   return fieldErrors;
 }
+
+export function isAuthNetworkError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error
+        ? String(error.message)
+        : "";
+  return /fetch|network|econnrefused|failed to connect|load failed|127\.0\.0\.1|localhost/i.test(
+    message,
+  );
+}

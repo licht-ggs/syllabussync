@@ -2,7 +2,11 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { forgotPasswordSchema } from "@syllabussync/shared";
 import { useAuth } from "../useAuth";
-import { getAuthCallbackUrl, getFieldErrors } from "../auth-utils";
+import {
+  getAuthCallbackUrl,
+  getFieldErrors,
+  isAuthNetworkError,
+} from "../auth-utils";
 import { AuthLayout, FormMessage } from "../components/AuthLayout";
 import { SubmitButton, TextField } from "../components/AuthFields";
 
@@ -22,7 +26,9 @@ export function ForgotPasswordPage() {
 
     const parsed = forgotPasswordSchema.safeParse({ email });
     if (!parsed.success) {
-      setFieldError(getFieldErrors(parsed.error).email ?? "Enter a valid email address.");
+      setFieldError(
+        getFieldErrors(parsed.error).email ?? "Enter a valid email address.",
+      );
       return;
     }
 
@@ -40,13 +46,25 @@ export function ForgotPasswordPage() {
       );
 
       if (error) {
-        setErrorMessage("The request could not be submitted. Please try again.");
+        if (isAuthNetworkError(error)) {
+          setErrorMessage(
+            "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection.",
+          );
+          return;
+        }
+        setErrorMessage(
+          "The request could not be submitted. Please try again.",
+        );
         return;
       }
 
       setSent(true);
-    } catch {
-      setErrorMessage("The request could not be submitted. Please try again.");
+    } catch (error) {
+      setErrorMessage(
+        isAuthNetworkError(error)
+          ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+          : "The request could not be submitted. Please try again.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -57,11 +75,13 @@ export function ForgotPasswordPage() {
       description="If an account can receive a reset email, we will send instructions."
       title="Reset your password"
     >
-      {configurationError && <FormMessage kind="error">{configurationError}</FormMessage>}
+      {configurationError && (
+        <FormMessage kind="error">{configurationError}</FormMessage>
+      )}
       {sent && (
         <FormMessage kind="success">
-          If an account exists for that address, password reset instructions will be
-          sent.
+          If an account exists for that address, password reset instructions
+          will be sent.
         </FormMessage>
       )}
       {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}

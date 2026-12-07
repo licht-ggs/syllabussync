@@ -559,7 +559,7 @@ describe("TasksPage", () => {
       target: { value: "Keep this draft" },
     });
 
-    fireEvent.click(screen.getByRole("link", { name: "Workspace" }));
+    fireEvent.click(screen.getByRole("link", { name: "Dashboard" }));
 
     expect(screen.getByLabelText(/Task title/)).toHaveProperty(
       "value",

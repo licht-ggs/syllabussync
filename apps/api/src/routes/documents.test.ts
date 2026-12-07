@@ -101,6 +101,7 @@ describe("document API operations", () => {
       next();
     };
     const app = express();
+    app.use(express.json({ limit: "1mb" }));
     app.use(express.raw({ type: "application/pdf", limit: "20mb" }));
     app.use(
       "/api/documents",
@@ -108,6 +109,66 @@ describe("document API operations", () => {
     );
     return app;
   }
+
+  it("loads AI processing status without exposing provider credentials", async () => {
+    const consentQuery = {
+      select: vi.fn(),
+      eq: vi.fn(),
+      order: vi.fn(),
+      limit: vi.fn(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    };
+    consentQuery.select.mockReturnValue(consentQuery);
+    consentQuery.eq.mockReturnValue(consentQuery);
+    consentQuery.order.mockReturnValue(consentQuery);
+    consentQuery.limit.mockReturnValue(consentQuery);
+    const client = {
+      from: vi.fn().mockReturnValue(consentQuery),
+    };
+
+    const response = await request(authenticatedApp(client)).get(
+      "/api/documents/ai-processing/status",
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      enabled: false,
+      provider_category: "openai",
+      consent_status: null,
+    });
+    expect(response.body).not.toHaveProperty("api_key");
+  });
+
+  it("records revoked consent through the protected consent RPC", async () => {
+    const consent = {
+      id: "44444444-4444-4444-8444-444444444444",
+      owner_id: ownerId,
+      purpose: "syllabus_requirement_extraction",
+      provider_category: "openai",
+      disclosure_version: "syllabussync-ai-v1",
+      consent_status: "revoked",
+      created_at: "2026-11-20T00:00:00.000Z",
+      revoked_at: "2026-11-20T00:01:00.000Z",
+    };
+    const client = {
+      rpc: vi.fn().mockResolvedValue({ data: consent, error: null }),
+    };
+
+    const response = await request(authenticatedApp(client))
+      .post("/api/documents/ai-processing/consent")
+      .send({ consent_status: "revoked" });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(consent);
+    expect(client.rpc).toHaveBeenCalledWith(
+      "record_academic_ai_processing_consent",
+      {
+        p_disclosure_version: "syllabussync-ai-v1",
+        p_provider_category: "openai",
+        p_consent_status: "revoked",
+      },
+    );
+  });
 
   it("loads candidates only through the authenticated owner-scoped document route", async () => {
     const documentId = "11111111-1111-4111-8111-111111111111";
@@ -215,6 +276,8 @@ describe("document API operations", () => {
       file_size: 1024,
       sha256: "a".repeat(64),
       page_count: 1,
+      unit_type: "page",
+      unit_count: 1,
       processing_status: "deletion_pending",
       created_at: "2026-11-20T00:00:00.000Z",
       updated_at: "2026-11-20T00:00:00.000Z",
@@ -249,27 +312,22 @@ describe("document API operations", () => {
       file_size: createPdf(1).length,
       sha256: "a".repeat(64),
       page_count: 1,
+      unit_type: "page",
+      unit_count: 1,
       processing_status: "uploading",
       created_at: "2026-11-20T00:00:00.000Z",
       updated_at: "2026-11-20T00:00:00.000Z",
       storage_path: "",
     };
     const uploaded = { ...uploading, processing_status: "uploaded" };
-    const duplicateQuery = {
-      select: vi.fn(),
-      eq: vi.fn(),
-      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
-    };
-    duplicateQuery.select.mockReturnValue(duplicateQuery);
-    duplicateQuery.eq.mockReturnValue(duplicateQuery);
     const client = {
-      from: vi.fn().mockReturnValue(duplicateQuery),
+      from: vi.fn(),
       rpc: vi
         .fn()
         .mockImplementation(
           async (functionName: string, args: Record<string, unknown>) => {
             const data =
-              functionName === "register_academic_document"
+              functionName === "register_academic_document_v2"
                 ? uploading
                 : uploaded;
             return {
@@ -299,12 +357,36 @@ describe("document API operations", () => {
     expect(response.body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(response.body.processing_status).toBe("queued");
     const registration = client.rpc.mock.calls[0];
-    expect(registration?.[0]).toBe("register_academic_document");
+    expect(registration?.[0]).toBe("register_academic_document_v2");
     expect(registration?.[1]).toMatchObject({
       p_id: response.body.id,
+      p_content_type: "application/pdf",
+      p_unit_count: 1,
       p_storage_path: `${ownerId}/${response.body.id}.pdf`,
     });
-    expect(duplicateQuery.eq).toHaveBeenCalledWith("owner_id", ownerId);
+    expect(client.from).not.toHaveBeenCalled();
     expect(client.storage.from).toHaveBeenCalledWith("academic-documents");
+  });
+
+  it("reports duplicate uploads from the database uniqueness constraint", async () => {
+    const client = {
+      from: vi.fn(),
+      rpc: vi.fn().mockResolvedValue({
+        data: null,
+        error: { code: "23505" },
+      }),
+    };
+
+    const response = await request(authenticatedApp(client))
+      .post("/api/documents")
+      .set("Content-Type", "application/pdf")
+      .set("X-Document-Filename", "Syllabus.pdf")
+      .send(createPdf(1));
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      error: "This document is already in your library.",
+    });
+    expect(client.from).not.toHaveBeenCalled();
   });
 });

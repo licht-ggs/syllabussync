@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useCallback, type PropsWithChildren } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -54,7 +49,9 @@ function renderSignup({
       setRecoveryPending,
     };
 
-    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+    return (
+      <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+    );
   }
 
   const view = render(
@@ -157,7 +154,8 @@ describe("SignUpPage", () => {
   });
 
   it("keeps existing-account errors generic", async () => {
-    const existingAccountMessage = "A user with this email is already registered";
+    const existingAccountMessage =
+      "A user with this email is already registered";
     const { signUp } = renderSignup({
       signUp: vi.fn().mockResolvedValue({
         data: { session: null, user: null },
@@ -174,7 +172,32 @@ describe("SignUpPage", () => {
     expect(await screen.findByText(genericSignupError)).not.toBeNull();
     expect(signUp).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(existingAccountMessage)).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Verify your email" })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Verify your email" }),
+    ).toBeNull();
+  });
+
+  it("routes an obfuscated existing account back to sign-in instead of verification", async () => {
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        session: null,
+        user: {
+          identities: [],
+        },
+      },
+      error: null,
+    });
+    renderSignup({ signUp });
+    enterValidSignup();
+
+    await submitSignup();
+
+    expect(
+      await screen.findByRole("heading", { name: "Sign-in screen" }),
+    ).not.toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "Verify your email" }),
+    ).toBeNull();
   });
 
   it("routes sessionless signup to verification and retains resend functionality", async () => {
@@ -251,12 +274,8 @@ describe("SignUpPage", () => {
     expect(
       (screen.getByLabelText("Email address") as HTMLInputElement).value,
     ).toBe("alex@example.edu");
-    expect(
-      screen.queryByRole("button", { name: "Create account" }),
-    ).toBeNull();
-    expect(
-      screen.queryByLabelText("What should we call you?"),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create account" })).toBeNull();
+    expect(screen.queryByLabelText("What should we call you?")).toBeNull();
     expect(signUp).toHaveBeenCalledTimes(1);
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(rawProviderError)).toBeNull();

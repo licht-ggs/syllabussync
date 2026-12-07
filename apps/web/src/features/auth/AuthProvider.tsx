@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { getBrowserSupabaseClient } from "../../lib/supabase";
 import { AuthContext } from "./AuthContext";
+import { isAuthNetworkError } from "./auth-utils";
 
 const recoveryStorageKey = "syllabussync.auth.recovery";
 
@@ -84,10 +85,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         setIsLoading(false);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (active) {
           setInitializationError(
-            "Your session could not be restored. Please sign in again.",
+            isAuthNetworkError(error)
+              ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+              : "Your session could not be restored. Please sign in again.",
           );
           setSession(null);
           setIsLoading(false);
@@ -116,4 +119,3 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     </AuthContext.Provider>
   );
 }
-

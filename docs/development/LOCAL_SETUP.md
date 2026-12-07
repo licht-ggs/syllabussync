@@ -27,6 +27,27 @@ valid values for both frontend and backend settings.
 The web development server is provided by Vite (default port 5173); the API
 defaults to port 3000 and serves `GET /api/health`.
 
+## Academic document processing and assistant
+
+Document processing runs in a separate API worker. Start it in another
+terminal with `pnpm --filter @syllabussync/api dev:worker`. PDF uploads use the
+existing page-text/OCR pipeline. PPTX uploads are limited to visible slide
+text; slide images, notes, comments, and hidden-slide text are not indexed.
+The worker also requires `SUPABASE_SERVICE_ROLE_KEY` in the server-only local
+`.env`; never place this key in a `VITE_` variable or browser configuration.
+
+The workspace assistant is disabled by default and uses separate
+question-answering consent. Its disclosure version is
+`syllabussync-assistant-v2`; older consent does not carry forward. Provider
+retention configuration is an operator declaration and does not verify
+provider-side approval. Keep the assistant disabled until OpenAI's actual
+retention controls, terms, and the disclosure have been approved. Keep
+provider credentials server-side; never use a `VITE_` variable for them. The
+assistant and document features require their corresponding repository
+migrations; no migration is applied by these setup instructions. See the
+[Academic Assistant production readiness guide](../deployment/ACADEMIC_ASSISTANT_PRODUCTION_READINESS.md)
+for migration, configuration, verification, and rollback steps.
+
 ## Supabase Auth setup
 
 The migrations in `supabase/migrations` create profiles and the academic
@@ -47,14 +68,24 @@ to hosted Supabase; do not treat code-level checks as database verification.
 
 ### Local Google OAuth
 
-The local Supabase configuration enables Google OAuth. When accessing Vite
-from Windows through WSL2, set `auth.site_url` in `supabase/config.toml` to
-the current WSL IP origin (for example, `http://172.18.131.69:5173`) and
-include the exact `/auth/callback`, `?flow=signup`, and `?flow=recovery`
-callback URLs for that origin in `auth.additional_redirect_urls`. The app
-builds these callback URLs from the browser's current origin; do not hardcode a
-WSL IP in application code. Keep the localhost callback entries too if local
-browsers also access the app through localhost.
+The local Supabase configuration enables Google OAuth.
+
+For native Windows access, keep `auth.site_url` as `http://localhost:5173` and
+include both localhost and loopback callback variants:
+
+- `http://localhost:5173/auth/callback`
+- `http://localhost:5173/auth/callback?flow=signup`
+- `http://localhost:5173/auth/callback?flow=recovery`
+- `http://127.0.0.1:5173/auth/callback`
+- `http://127.0.0.1:5173/auth/callback?flow=signup`
+- `http://127.0.0.1:5173/auth/callback?flow=recovery`
+
+The app builds these callback URLs from `window.location.origin`; do not
+hardcode a WSL or native-Windows IP in application code.
+
+When accessing Vite through WSL or a LAN IP, add that exact origin and each of
+its `auth/callback`, `?flow=signup`, and `?flow=recovery` callback variants to
+`auth.additional_redirect_urls`. Keep the native callback entries as well.
 
 `site_url` is GoTrue's fallback when the requested redirect is not accepted.
 Seeing the correct `redirect_to` in the browser's initial authorize request

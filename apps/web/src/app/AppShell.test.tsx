@@ -60,6 +60,11 @@ function renderShell(path = "/dashboard") {
           <Route element={<AppShell />}>
             <Route path="/dashboard" element={<h1>Workspace content</h1>} />
             <Route path="/tasks" element={<DirtyTasksContent />} />
+            <Route path="/calendar" element={<h1>Calendar content</h1>} />
+            <Route
+              path="/academic-assistant"
+              element={<h1>Academic assistant content</h1>}
+            />
             <Route path="/archives" element={<h1>Archive content</h1>} />
           </Route>
         </Routes>
@@ -92,6 +97,18 @@ describe("AppShell", () => {
     ).toBeTruthy();
   });
 
+  it("links to the workspace-wide academic assistant", () => {
+    renderShell("/academic-assistant");
+    expect(
+      screen
+        .getByRole("link", { name: "Academic Assistant" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      screen.getByRole("heading", { name: "Academic assistant content" }),
+    ).toBeTruthy();
+  });
+
   it("provides a signed-in account menu", () => {
     renderShell();
     const menu = screen
@@ -114,6 +131,8 @@ describe("AppShell", () => {
     fireEvent.click(screen.getByRole("link", { name: "SyllabusSync home" }));
 
     expect(screen.getByRole("heading", { name: "Tasks content" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Task draft" }).getAttribute("value")).toBe("Keep this draft");
+    expect(
+      screen.getByRole("textbox", { name: "Task draft" }).getAttribute("value"),
+    ).toBe("Keep this draft");
   });
 });

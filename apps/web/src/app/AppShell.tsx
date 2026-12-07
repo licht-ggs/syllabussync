@@ -7,8 +7,11 @@ import {
 } from "./NavigationGuardContext";
 
 const navItems = [
-  { label: "Workspace", to: "/dashboard" },
+  { label: "Dashboard", to: "/dashboard" },
   { label: "Tasks", to: "/tasks" },
+  { label: "Calendar", to: "/calendar" },
+  { label: "Academic Workspace", to: "/academic-workspace" },
+  { label: "Academic Assistant", to: "/academic-assistant" },
   { label: "Archives", to: "/archives" },
   { label: "Documents", to: "/documents" },
 ];

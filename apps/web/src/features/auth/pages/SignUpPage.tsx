@@ -2,7 +2,11 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { signUpSchema } from "@syllabussync/shared";
 import { useAuth } from "../useAuth";
-import { getAuthCallbackUrl, getFieldErrors } from "../auth-utils";
+import {
+  getAuthCallbackUrl,
+  getFieldErrors,
+  isAuthNetworkError,
+} from "../auth-utils";
 import { AuthLayout, FormMessage } from "../components/AuthLayout";
 import {
   GoogleButton,
@@ -57,11 +61,32 @@ export function SignUpPage() {
       });
 
       if (error) {
+        if (isAuthNetworkError(error)) {
+          setErrorMessage(
+            "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection.",
+          );
+          return;
+        }
         setErrorMessage(
           error.code === "over_email_send_rate_limit"
             ? "We couldn't send your verification email just yet. Please wait a little before trying again. If you've already requested an email, check your inbox and spam folder."
             : "We couldn't complete registration or confirm that a verification email was sent. Please try again later.",
         );
+        return;
+      }
+
+      if (
+        data.user &&
+        Array.isArray(data.user.identities) &&
+        data.user.identities.length === 0
+      ) {
+        navigate("/sign-in", {
+          state: {
+            notice:
+              "An account may already be registered with this email. Sign in or request a password reset.",
+          },
+          replace: true,
+        });
         return;
       }
 
@@ -86,9 +111,11 @@ export function SignUpPage() {
         },
         replace: true,
       });
-    } catch {
+    } catch (error) {
       setErrorMessage(
-        "We couldn't complete registration or confirm that a verification email was sent. Please try again later.",
+        isAuthNetworkError(error)
+          ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+          : "We couldn't complete registration or confirm that a verification email was sent. Please try again later.",
       );
     } finally {
       setIsSubmitting(false);
@@ -100,7 +127,9 @@ export function SignUpPage() {
       description="Create an account to get started with your semester."
       title="Create your account"
     >
-      {configurationError && <FormMessage kind="error">{configurationError}</FormMessage>}
+      {configurationError && (
+        <FormMessage kind="error">{configurationError}</FormMessage>
+      )}
       {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}
 
       <form className="mt-6 space-y-4" noValidate onSubmit={handleSubmit}>

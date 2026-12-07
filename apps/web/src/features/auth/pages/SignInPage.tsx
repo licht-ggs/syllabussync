@@ -2,11 +2,12 @@ import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { signInSchema } from "@syllabussync/shared";
 import { useAuth } from "../useAuth";
-import { getFieldErrors, needsEmailVerification } from "../auth-utils";
 import {
-  AuthLayout,
-  FormMessage,
-} from "../components/AuthLayout";
+  getFieldErrors,
+  isAuthNetworkError,
+  needsEmailVerification,
+} from "../auth-utils";
+import { AuthLayout, FormMessage } from "../components/AuthLayout";
 import {
   GoogleButton,
   PasswordField,
@@ -55,6 +56,12 @@ export function SignInPage() {
       const { data, error } = await client.auth.signInWithPassword(parsed.data);
 
       if (error) {
+        if (isAuthNetworkError(error)) {
+          setErrorMessage(
+            "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection.",
+          );
+          return;
+        }
         if (error.code === "email_not_confirmed") {
           navigate("/auth/verify", {
             state: { email: parsed.data.email },
@@ -81,8 +88,12 @@ export function SignInPage() {
       }
 
       navigate("/dashboard", { replace: true });
-    } catch {
-      setErrorMessage("Sign-in is temporarily unavailable. Please try again.");
+    } catch (error) {
+      setErrorMessage(
+        isAuthNetworkError(error)
+          ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+          : "Sign-in is temporarily unavailable. Please try again.",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -93,8 +104,12 @@ export function SignInPage() {
       description="Sign in to continue to your academic workspace."
       title="Welcome back"
     >
-      {configurationError && <FormMessage kind="error">{configurationError}</FormMessage>}
-      {initializationError && <FormMessage kind="error">{initializationError}</FormMessage>}
+      {configurationError && (
+        <FormMessage kind="error">{configurationError}</FormMessage>
+      )}
+      {initializationError && (
+        <FormMessage kind="error">{initializationError}</FormMessage>
+      )}
       {notice && <FormMessage kind="info">{notice}</FormMessage>}
       {errorMessage && <FormMessage kind="error">{errorMessage}</FormMessage>}
 

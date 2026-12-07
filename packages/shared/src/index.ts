@@ -55,6 +55,10 @@ export {
   updateTaskStatusInputSchema,
 } from "./schemas/tasks.js";
 export {
+  aiProcessingConsentRecordSchema,
+  aiProcessingConsentRequestSchema,
+  aiProcessingConsentStatusSchema,
+  aiProcessingStatusSchema,
   createDocumentInputSchema,
   documentLibrarySchema,
   documentPageListSchema,
@@ -69,9 +73,26 @@ export {
 export type {
   AcademicDocument,
   AcademicDocumentPage,
+  AiProcessingConsentRecord,
+  AiProcessingStatus,
   DocumentLibraryItem,
   DocumentProcessingJob,
 } from "./schemas/documents.js";
+export {
+  academicAssistantAnswerSchema,
+  academicAssistantCitationSchema,
+  academicAssistantConsentRecordSchema,
+  academicAssistantConsentRequestSchema,
+  academicAssistantConsentStatusSchema,
+  academicAssistantQuestionSchema,
+  academicAssistantRetentionModeSchema,
+  academicAssistantStatusSchema,
+} from "./schemas/academic-assistant.js";
+export type {
+  AcademicAssistantAnswer,
+  AcademicAssistantCitation,
+  AcademicAssistantStatus,
+} from "./schemas/academic-assistant.js";
 export type {
   CreateTaskInput,
   Task,

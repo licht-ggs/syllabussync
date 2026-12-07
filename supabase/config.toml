@@ -6,6 +6,12 @@ additional_redirect_urls = [
   "http://localhost:5173/auth/callback",
   "http://localhost:5173/auth/callback?flow=signup",
   "http://localhost:5173/auth/callback?flow=recovery",
+  "http://127.0.0.1:5173/auth/callback",
+  "http://127.0.0.1:5173/auth/callback?flow=signup",
+  "http://127.0.0.1:5173/auth/callback?flow=recovery",
+  "http://172.18.131.69:5173/auth/callback",
+  "http://172.18.131.69:5173/auth/callback?flow=signup",
+  "http://172.18.131.69:5173/auth/callback?flow=recovery",
 ]
 
 [auth.email]

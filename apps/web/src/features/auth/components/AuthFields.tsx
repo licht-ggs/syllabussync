@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "../useAuth";
-import { getAuthCallbackUrl } from "../auth-utils";
+import { getAuthCallbackUrl, isAuthNetworkError } from "../auth-utils";
 
 type TextFieldProps = {
   autoComplete: string;
@@ -154,9 +154,17 @@ export function GoogleButton({
         return;
       }
 
-      onError("Google sign-in could not be started. Please try again.");
-    } catch {
-      onError("Google sign-in could not be started. Please try again.");
+      onError(
+        isAuthNetworkError(error)
+          ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+          : "Google sign-in could not be started. Check the provider configuration and try again.",
+      );
+    } catch (error) {
+      onError(
+        isAuthNetworkError(error)
+          ? "Authentication service is unavailable. Configure a reachable Supabase project and check the network connection."
+          : "Google sign-in could not be started. Please try again.",
+      );
     } finally {
       setIsLoading(false);
     }

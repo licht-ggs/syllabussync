@@ -6,6 +6,7 @@ import { healthRouter } from "./routes/health.js";
 import { profileRouter } from "./routes/profile.js";
 import { taskRouter } from "./routes/tasks.js";
 import { documentRouter } from "./routes/documents.js";
+import { academicAssistantRouter } from "./routes/academic-assistant.js";
 
 export const app = express();
 
@@ -16,11 +17,8 @@ app.use("/api/health", healthRouter);
 app.use("/api/academic", academicRouter);
 app.use("/api/profile", profileRouter);
 app.use("/api/tasks", taskRouter);
-app.use(
-  "/api/documents",
-  express.raw({ type: "application/pdf", limit: "20mb" }),
-  documentRouter,
-);
+app.use("/api/documents", documentRouter);
+app.use("/api/academic-assistant", academicAssistantRouter);
 app.use((_request, response) => {
   response.status(404).json({ error: "Not found" });
 });

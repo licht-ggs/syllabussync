@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthContextValue } from "../AuthContext";
 import { AuthCallbackPage } from "./AuthCallbackPage";
 import { ResetPasswordPage } from "./ResetPasswordPage";
+import { ForgotPasswordPage } from "./ForgotPasswordPage";
+import { SignInPage } from "./SignInPage";
 
 afterEach(cleanup);
 
@@ -39,6 +41,11 @@ function renderRecoveryRoutes({
   exchangeCodeForSession = vi
     .fn()
     .mockResolvedValue({ data: { session: null }, error: null }),
+  resetPasswordForEmail = vi.fn().mockResolvedValue({ error: null }),
+  signInWithPassword = vi.fn().mockResolvedValue({
+    data: { session: null },
+    error: { code: "invalid_credentials" },
+  }),
 }: {
   initialPath: string;
   initialSession?: Session | null;
@@ -47,6 +54,8 @@ function renderRecoveryRoutes({
   updateUser?: ReturnType<typeof vi.fn>;
   signOut?: ReturnType<typeof vi.fn>;
   exchangeCodeForSession?: ReturnType<typeof vi.fn>;
+  resetPasswordForEmail?: ReturnType<typeof vi.fn>;
+  signInWithPassword?: ReturnType<typeof vi.fn>;
 }) {
   function TestAuthProvider({ children }: PropsWithChildren) {
     const [session, setSession] = useState(initialSession);
@@ -59,7 +68,14 @@ function renderRecoveryRoutes({
       return result;
     };
     const client = {
-      auth: { updateUser, signOut: handleSignOut, exchangeCodeForSession },
+      auth: {
+        updateUser,
+        signOut: handleSignOut,
+        exchangeCodeForSession,
+        resetPasswordForEmail,
+        signInWithPassword,
+        signInWithOAuth: vi.fn(),
+      },
     } as unknown as SupabaseClient;
     const value: AuthContextValue = {
       client,
@@ -81,11 +97,8 @@ function renderRecoveryRoutes({
       <Routes>
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
         <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
-        <Route
-          path="/auth/forgot-password"
-          element={<h1>Request reset screen</h1>}
-        />
-        <Route path="/sign-in" element={<h1>Sign-in screen</h1>} />
+        <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/sign-in" element={<SignInPage />} />
         <Route path="/dashboard" element={<h1>Dashboard</h1>} />
       </Routes>
     </MemoryRouter>,
@@ -104,6 +117,65 @@ function enterNewPassword() {
 }
 
 describe("password recovery pages", () => {
+  it("submits forgot-password reset instructions with the recovery callback", async () => {
+    const resetPasswordForEmail = vi.fn().mockResolvedValue({ error: null });
+    renderRecoveryRoutes({
+      initialPath: "/auth/forgot-password",
+      resetPasswordForEmail,
+    });
+
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "student@example.edu" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Send reset instructions" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "If an account exists for that address, password reset instructions will be sent.",
+      ),
+    ).not.toBeNull();
+    expect(resetPasswordForEmail).toHaveBeenCalledWith(
+      "student@example.edu",
+      expect.objectContaining({
+        redirectTo: expect.stringContaining("flow=recovery"),
+      }),
+    );
+  });
+
+  it("shows invalid-credentials feedback on sign-in", async () => {
+    const signInWithPassword = vi.fn().mockResolvedValue({
+      data: { session: null },
+      error: {
+        code: "invalid_credentials",
+        message: "Invalid login credentials",
+      },
+    });
+    renderRecoveryRoutes({
+      initialPath: "/sign-in",
+      signInWithPassword,
+    });
+
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "student@example.edu" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "incorrect-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(
+      await screen.findByText(
+        "Email or password is incorrect. Please try again.",
+      ),
+    ).not.toBeNull();
+    expect(signInWithPassword).toHaveBeenCalledWith({
+      email: "student@example.edu",
+      password: "incorrect-password",
+    });
+  });
+
   it("shows success only after updating the password and returns to sign in", async () => {
     const updateUser = vi.fn().mockResolvedValue({ error: null });
     renderRecoveryRoutes({
@@ -132,7 +204,7 @@ describe("password recovery pages", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Return to sign in" }));
     expect(
-      await screen.findByRole("heading", { name: "Sign-in screen" }),
+      await screen.findByRole("heading", { name: "Welcome back" }),
     ).not.toBeNull();
   });
 
@@ -153,7 +225,7 @@ describe("password recovery pages", () => {
       screen.getByRole("link", { name: "Request a new reset link" }),
     );
     expect(
-      await screen.findByRole("heading", { name: "Request reset screen" }),
+      await screen.findByRole("heading", { name: "Reset your password" }),
     ).not.toBeNull();
   });
 
@@ -178,7 +250,7 @@ describe("password recovery pages", () => {
       screen.getByRole("link", { name: "Request a new reset link" }),
     );
     expect(
-      await screen.findByRole("heading", { name: "Request reset screen" }),
+      await screen.findByRole("heading", { name: "Reset your password" }),
     ).not.toBeNull();
     expect(exchangeCodeForSession).toHaveBeenCalledWith("expired");
   });
@@ -293,7 +365,7 @@ describe("password recovery pages", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Return to sign in" }));
     expect(
-      await screen.findByRole("heading", { name: "Sign-in screen" }),
+      await screen.findByRole("heading", { name: "Welcome back" }),
     ).not.toBeNull();
     expect(updateUser).toHaveBeenCalledTimes(1);
     expect(signOut).toHaveBeenCalledTimes(2);

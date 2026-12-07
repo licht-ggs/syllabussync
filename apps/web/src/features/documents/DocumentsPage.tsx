@@ -1,15 +1,40 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   academicWorkspaceSchema,
+  aiProcessingStatusSchema,
   documentLibrarySchema,
   documentPageListSchema,
   type AcademicDocument,
   type AcademicDocumentPage,
+  type AiProcessingStatus,
   type DocumentLibraryItem,
   type Subject,
 } from "@syllabussync/shared";
 import { useAuth } from "../auth/useAuth";
 import { useNavigate } from "react-router-dom";
+
+const PDF_CONTENT_TYPE = "application/pdf";
+const PPTX_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+const ACADEMIC_MATERIAL_ACCEPT =
+  "application/pdf,.pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx";
+
+function getDocumentContentType(file: File) {
+  const filename = file.name.toLowerCase();
+  if (
+    filename.endsWith(".pdf") &&
+    (!file.type || file.type === PDF_CONTENT_TYPE)
+  )
+    return PDF_CONTENT_TYPE;
+  if (
+    filename.endsWith(".pptx") &&
+    (!file.type ||
+      file.type === PPTX_CONTENT_TYPE ||
+      file.type === "application/zip")
+  )
+    return PPTX_CONTENT_TYPE;
+  return null;
+}
 
 async function readError(response: Response, fallback: string) {
   const body = (await response.json().catch(() => null)) as {
@@ -33,34 +58,64 @@ export function DocumentsPage() {
   const [isUploading, setIsUploading] = useState(false);
   const [busyDocumentId, setBusyDocumentId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [subjectLoadError, setSubjectLoadError] = useState<string | null>(null);
+  const [aiProcessingError, setAiProcessingError] = useState<string | null>(
+    null,
+  );
   const [notice, setNotice] = useState<string | null>(null);
+  const [aiProcessingStatus, setAiProcessingStatus] =
+    useState<AiProcessingStatus | null>(null);
 
   const loadDocuments = useCallback(async () => {
     if (!accessToken) throw new Error("Your session is unavailable.");
-    const [documentsResponse, workspaceResponse] = await Promise.all([
-      fetch("/api/documents", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
-      fetch("/api/academic/workspace", {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      }),
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const [documentsResponse, workspaceData, aiStatusData] = await Promise.all([
+      fetch("/api/documents", { headers }),
+      fetch("/api/academic/workspace", { headers })
+        .then(async (response) => {
+          if (!response.ok) return null;
+          const parsed = academicWorkspaceSchema.safeParse(
+            await response.json(),
+          );
+          return parsed.success ? parsed.data : null;
+        })
+        .catch(() => null),
+      fetch("/api/documents/ai-processing/status", { headers })
+        .then(async (response) => {
+          if (!response.ok) return null;
+          const parsed = aiProcessingStatusSchema.safeParse(
+            await response.json(),
+          );
+          return parsed.success ? parsed.data : null;
+        })
+        .catch(() => null),
     ]);
+    if (workspaceData) {
+      setSubjects(workspaceData.subjects);
+      setSubjectLoadError(null);
+    } else {
+      setSubjects([]);
+      setSubjectLoadError(
+        "Your subjects could not be loaded. You can still upload without assigning one.",
+      );
+    }
+    if (aiStatusData) {
+      setAiProcessingStatus(aiStatusData);
+      setAiProcessingError(null);
+    } else {
+      setAiProcessingStatus(null);
+      setAiProcessingError("AI processing settings are currently unavailable.");
+    }
     if (!documentsResponse.ok)
       throw new Error(
         await readError(documentsResponse, "Documents could not be loaded."),
       );
-    if (!workspaceResponse.ok)
-      throw new Error("Your academic subjects could not be loaded.");
-    const [documentData, workspaceData] = await Promise.all([
-      documentsResponse.json(),
-      workspaceResponse.json(),
-    ]);
-    const parsedDocuments = documentLibrarySchema.safeParse(documentData);
-    const parsedWorkspace = academicWorkspaceSchema.safeParse(workspaceData);
-    if (!parsedDocuments.success || !parsedWorkspace.success)
+    const parsedDocuments = documentLibrarySchema.safeParse(
+      await documentsResponse.json(),
+    );
+    if (!parsedDocuments.success)
       throw new Error("The document library response was invalid.");
     setDocuments(parsedDocuments.data);
-    setSubjects(parsedWorkspace.data.subjects);
   }, [accessToken]);
 
   useEffect(() => {
@@ -89,6 +144,7 @@ export function DocumentsPage() {
       document.processing_status === "queued" ||
       document.processing_status === "processing",
   );
+  const activeSubjects = subjects.filter((subject) => subject.is_active);
 
   useEffect(() => {
     if (!hasActiveProcessing) return;
@@ -98,17 +154,50 @@ export function DocumentsPage() {
     return () => window.clearInterval(interval);
   }, [hasActiveProcessing, loadDocuments]);
 
+  async function updateAiConsent(consentStatus: "granted" | "revoked") {
+    if (!accessToken) return;
+    setErrorMessage(null);
+    setNotice(null);
+    try {
+      const response = await fetch("/api/documents/ai-processing/consent", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ consent_status: consentStatus }),
+      });
+      if (!response.ok)
+        throw new Error(
+          await readError(
+            response,
+            "AI processing consent could not be updated.",
+          ),
+        );
+      await loadDocuments();
+      setNotice(
+        consentStatus === "granted"
+          ? "Consent saved. AI extraction can use this document only after page text extraction succeeds."
+          : "AI processing consent revoked. No future document processing will send page text to OpenAI.",
+      );
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "AI processing consent could not be updated.",
+      );
+    }
+  }
+
   async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!accessToken || !file) {
-      setErrorMessage("Choose a PDF syllabus to upload.");
+      setErrorMessage("Choose a PDF or PowerPoint file to upload.");
       return;
     }
-    if (
-      file.type !== "application/pdf" ||
-      !file.name.toLowerCase().endsWith(".pdf")
-    ) {
-      setErrorMessage("Only PDF files are supported.");
+    const contentType = getDocumentContentType(file);
+    if (!contentType) {
+      setErrorMessage("Choose a valid PDF or PowerPoint file.");
       return;
     }
     setIsUploading(true);
@@ -119,7 +208,7 @@ export function DocumentsPage() {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/pdf",
+          "Content-Type": contentType,
           "X-Document-Filename": encodeURIComponent(file.name),
           ...(selectedSubjectId ? { "X-Subject-Id": selectedSubjectId } : {}),
         },
@@ -127,25 +216,28 @@ export function DocumentsPage() {
       });
       if (!response.ok)
         throw new Error(
-          await readError(response, "The PDF could not be uploaded."),
+          await readError(
+            response,
+            "The academic material could not be uploaded.",
+          ),
         );
       setFile(null);
       const input = document.getElementById(
-        "syllabus-pdf",
+        "academic-material",
       ) as HTMLInputElement | null;
       if (input) input.value = "";
       const uploaded = (await response.json()) as AcademicDocument;
       setNotice(
         uploaded.processing_status === "queued"
-          ? "Syllabus uploaded. Page text extraction is queued."
-          : "Syllabus uploaded. Start text extraction from the document list.",
+          ? "Academic material uploaded. Text extraction is queued."
+          : "Academic material uploaded. Start text extraction from the document list.",
       );
       await loadDocuments();
     } catch (error) {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : "The PDF could not be uploaded.",
+          : "The academic material could not be uploaded.",
       );
     } finally {
       setIsUploading(false);
@@ -154,12 +246,13 @@ export function DocumentsPage() {
 
   async function openDocument(item: AcademicDocument) {
     if (!accessToken) return;
-    const openedWindow = window.open("about:blank", "_blank");
-    if (!openedWindow) {
+    const isPdf = item.content_type === PDF_CONTENT_TYPE;
+    const openedWindow = isPdf ? window.open("about:blank", "_blank") : null;
+    if (isPdf && !openedWindow) {
       setErrorMessage("Allow pop-ups to open this PDF.");
       return;
     }
-    openedWindow.opener = null;
+    if (openedWindow) openedWindow.opener = null;
     setBusyDocumentId(item.id);
     setErrorMessage(null);
     try {
@@ -168,15 +261,26 @@ export function DocumentsPage() {
       });
       if (!response.ok)
         throw new Error(
-          await readError(response, "The PDF could not be opened."),
+          await readError(response, "The document could not be opened."),
         );
       const objectUrl = URL.createObjectURL(await response.blob());
-      openedWindow.location.replace(objectUrl);
+      if (openedWindow) {
+        openedWindow.location.replace(`${objectUrl}#page=1`);
+      } else {
+        const download = document.createElement("a");
+        download.href = objectUrl;
+        download.download = item.filename;
+        document.body.append(download);
+        download.click();
+        download.remove();
+      }
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
     } catch (error) {
-      openedWindow.close();
+      openedWindow?.close();
       setErrorMessage(
-        error instanceof Error ? error.message : "The PDF could not be opened.",
+        error instanceof Error
+          ? error.message
+          : "The academic material could not be opened.",
       );
     } finally {
       setBusyDocumentId(null);
@@ -197,7 +301,7 @@ export function DocumentsPage() {
         throw new Error(
           await readError(response, "Text extraction could not be started."),
         );
-      setNotice("Page text extraction has been queued.");
+      setNotice("Text extraction has been queued.");
       await loadDocuments();
     } catch (error) {
       setErrorMessage(
@@ -276,11 +380,9 @@ export function DocumentsPage() {
     retryFile: File | undefined,
   ) {
     if (!accessToken || !retryFile) return;
-    if (
-      retryFile.type !== "application/pdf" ||
-      !retryFile.name.toLowerCase().endsWith(".pdf")
-    ) {
-      setErrorMessage("Choose the original PDF file to retry this upload.");
+    const contentType = getDocumentContentType(retryFile);
+    if (!contentType || contentType !== item.content_type) {
+      setErrorMessage("Choose the original document format to retry upload.");
       return;
     }
     setBusyDocumentId(item.id);
@@ -290,7 +392,7 @@ export function DocumentsPage() {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/pdf",
+          "Content-Type": contentType,
         },
         body: retryFile,
       });
@@ -304,7 +406,7 @@ export function DocumentsPage() {
           document.id === item.id ? { ...document, ...parsed } : document,
         ),
       );
-      setNotice("Syllabus upload completed.");
+      setNotice("Academic material upload completed.");
     } catch (error) {
       setErrorMessage(
         error instanceof Error
@@ -321,12 +423,11 @@ export function DocumentsPage() {
       <div className="mx-auto max-w-6xl space-y-6">
         <header>
           <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
-            Syllabus documents
+            Academic materials
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            Upload private PDFs and extract page text locally. AI requirement
-            extraction is disabled until a provider and informed-consent
-            disclosure are configured.
+            Upload private PDFs or PowerPoint presentations. Text extraction
+            runs locally; text inside slide images is not indexed.
           </p>
         </header>
 
@@ -347,19 +448,87 @@ export function DocumentsPage() {
           </p>
         )}
 
+        {aiProcessingStatus && (
+          <section
+            aria-labelledby="ai-processing-consent-heading"
+            className="rounded-xl border border-indigo-200 bg-indigo-50 p-5"
+          >
+            <h2
+              className="font-semibold text-indigo-950"
+              id="ai-processing-consent-heading"
+            >
+              AI requirement extraction
+            </h2>
+            {aiProcessingStatus.enabled ? (
+              <>
+                <p className="mt-2 text-sm text-indigo-950">
+                  OpenAI ({aiProcessingStatus.model}) will receive only
+                  extracted page text for the syllabus workflow. It does not
+                  receive the PDF file directly. AI suggestions remain
+                  review-only; your submitted date, subject, and task approval
+                  decisions are never automatic.
+                </p>
+                <p className="mt-2 text-xs text-indigo-900">
+                  Disclosure: {aiProcessingStatus.disclosure_version}
+                </p>
+                {aiProcessingStatus.consent_status === "granted" ? (
+                  <button
+                    className="mt-4 min-h-11 rounded-lg border border-indigo-300 bg-white px-4 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100"
+                    onClick={() => void updateAiConsent("revoked")}
+                    type="button"
+                  >
+                    Revoke AI processing consent
+                  </button>
+                ) : (
+                  <button
+                    className="mt-4 min-h-11 rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-800"
+                    onClick={() => void updateAiConsent("granted")}
+                    type="button"
+                  >
+                    I consent to OpenAI processing extracted page text
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-indigo-950">
+                External AI processing is currently disabled. PDF text
+                extraction and manual task entry remain available.
+              </p>
+            )}
+          </section>
+        )}
+        {aiProcessingError && (
+          <section
+            aria-labelledby="ai-processing-consent-heading"
+            className="rounded-xl border border-amber-200 bg-amber-50 p-5"
+          >
+            <h2
+              className="font-semibold text-amber-950"
+              id="ai-processing-consent-heading"
+            >
+              AI requirement extraction
+            </h2>
+            <p className="mt-2 text-sm text-amber-950" role="status">
+              {aiProcessingError} Document listing and subject selection are
+              still available.
+            </p>
+          </section>
+        )}
+
         <section
-          aria-labelledby="upload-syllabus-heading"
+          aria-labelledby="upload-material-heading"
           className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
         >
           <h2
             className="text-lg font-semibold text-slate-900"
-            id="upload-syllabus-heading"
+            id="upload-material-heading"
           >
-            Upload a syllabus
+            Upload academic material
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            PDFs up to 20 MB and 200 pages are supported. Your document stays
-            private and can be deleted at any time.
+            PDF and PPTX files up to 20 MB and 200 pages or slides are
+            supported. Your material stays private and can be deleted at any
+            time.
           </p>
           <form
             className="mt-4 grid gap-4 sm:grid-cols-2"
@@ -367,13 +536,13 @@ export function DocumentsPage() {
           >
             <label
               className="grid gap-1 text-sm font-medium text-slate-700 sm:col-span-2"
-              htmlFor="syllabus-pdf"
+              htmlFor="academic-material"
             >
-              PDF file
+              PDF or PPTX file
               <input
-                accept="application/pdf,.pdf"
+                accept={ACADEMIC_MATERIAL_ACCEPT}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                id="syllabus-pdf"
+                id="academic-material"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 required
                 type="file"
@@ -389,24 +558,46 @@ export function DocumentsPage() {
                 id="syllabus-subject"
                 onChange={(event) => setSelectedSubjectId(event.target.value)}
                 value={selectedSubjectId}
+                aria-describedby={
+                  subjectLoadError ||
+                  (!isLoading && activeSubjects.length === 0)
+                    ? "subject-availability-help"
+                    : undefined
+                }
               >
                 <option value="">Choose later</option>
-                {subjects
-                  .filter((subject) => subject.is_active)
-                  .map((subject) => (
-                    <option key={subject.id} value={subject.id}>
-                      {subject.name}
-                    </option>
-                  ))}
+                {activeSubjects.map((subject) => (
+                  <option key={subject.id} value={subject.id}>
+                    {subject.name}
+                  </option>
+                ))}
               </select>
             </label>
+            {(subjectLoadError ||
+              (!isLoading && activeSubjects.length === 0)) && (
+              <p
+                className="text-sm text-slate-600 sm:col-span-2"
+                id="subject-availability-help"
+                role="status"
+              >
+                {subjectLoadError ??
+                  "No active subjects are available. You can still upload without one."}{" "}
+                <button
+                  className="font-semibold text-indigo-700 underline"
+                  onClick={() => navigate("/academic-workspace")}
+                  type="button"
+                >
+                  Open Academic Workspace
+                </button>
+              </p>
+            )}
             <div className="flex items-end">
               <button
                 className="w-full rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60 sm:w-auto"
                 disabled={isUploading}
                 type="submit"
               >
-                {isUploading ? "Uploading…" : "Upload PDF"}
+                {isUploading ? "Uploading…" : "Upload material"}
               </button>
             </div>
           </form>
@@ -420,7 +611,7 @@ export function DocumentsPage() {
             className="text-lg font-semibold text-slate-900"
             id="document-list-heading"
           >
-            Your documents
+            Your materials
           </h2>
           {isLoading ? (
             <p className="mt-4 text-sm text-slate-600" role="status">
@@ -428,7 +619,7 @@ export function DocumentsPage() {
             </p>
           ) : documents.length === 0 ? (
             <p className="mt-4 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-              You haven’t uploaded a syllabus yet.
+              You haven’t uploaded academic materials yet.
             </p>
           ) : (
             <ul className="mt-4 divide-y divide-slate-200">
@@ -442,7 +633,8 @@ export function DocumentsPage() {
                       {item.filename}
                     </p>
                     <p className="mt-1 text-xs text-slate-600">
-                      {item.page_count} pages ·{" "}
+                      {item.unit_count}{" "}
+                      {item.unit_type === "page" ? "pages" : "slides"} ·{" "}
                       {(item.file_size / (1024 * 1024)).toFixed(1)} MB ·{" "}
                       {new Date(item.created_at).toLocaleDateString()}
                     </p>
@@ -486,7 +678,7 @@ export function DocumentsPage() {
                       <label className="cursor-pointer rounded-lg border border-indigo-300 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
                         Retry upload
                         <input
-                          accept="application/pdf,.pdf"
+                          accept={ACADEMIC_MATERIAL_ACCEPT}
                           className="sr-only"
                           disabled={busyDocumentId === item.id}
                           onChange={(event) =>
@@ -508,7 +700,11 @@ export function DocumentsPage() {
                           onClick={() => void openDocument(item)}
                           type="button"
                         >
-                          {busyDocumentId === item.id ? "Working…" : "Open PDF"}
+                          {busyDocumentId === item.id
+                            ? "Working…"
+                            : item.content_type === PDF_CONTENT_TYPE
+                              ? "Open PDF"
+                              : "Download PPTX"}
                         </button>
                         {(item.processing_status === "uploaded" ||
                           item.processing_status === "processing_failed") && (
@@ -523,28 +719,29 @@ export function DocumentsPage() {
                               : "Extract text"}
                           </button>
                         )}
-                        {(item.processing_status === "text_extracted" ||
-                          item.processing_status === "processing_failed") && (
-                          <>
-                            <button
-                              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                              disabled={busyDocumentId === item.id}
-                              onClick={() => void viewExtractedPages(item)}
-                              type="button"
-                            >
-                              View page text
-                            </button>
-                            <button
-                              className="rounded-lg border border-indigo-300 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
-                              onClick={() =>
-                                navigate(`/documents/${item.id}/review`)
-                              }
-                              type="button"
-                            >
-                              Review requirements
-                            </button>
-                          </>
-                        )}
+                        {item.content_type === PDF_CONTENT_TYPE &&
+                          (item.processing_status === "text_extracted" ||
+                            item.processing_status === "processing_failed") && (
+                            <>
+                              <button
+                                className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                disabled={busyDocumentId === item.id}
+                                onClick={() => void viewExtractedPages(item)}
+                                type="button"
+                              >
+                                View page text
+                              </button>
+                              <button
+                                className="rounded-lg border border-indigo-300 px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+                                onClick={() =>
+                                  navigate(`/documents/${item.id}/review`)
+                                }
+                                type="button"
+                              >
+                                Review requirements
+                              </button>
+                            </>
+                          )}
                       </>
                     )}
                     <button

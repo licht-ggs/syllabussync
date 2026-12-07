@@ -34,6 +34,11 @@ insert into public.academic_requirement_candidates (
 );
 
 select has_table('public', 'academic_requirement_candidates', 'requirement candidates are persisted');
+select has_table('public', 'academic_ai_processing_consents', 'AI processing consent records are persisted');
+select ok(
+  not has_table_privilege('authenticated', 'public.academic_ai_processing_consents', 'INSERT'),
+  'authenticated users cannot insert consent events directly'
+);
 select ok(
   not has_table_privilege('authenticated', 'public.academic_requirement_candidates', 'INSERT'),
   'authenticated users cannot insert AI candidates directly'
@@ -49,6 +54,21 @@ select ok(
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '13131313-1313-4131-8131-131313131313', true);
+select lives_ok(
+  $$select public.record_academic_ai_processing_consent(
+    'syllabussync-ai-v1',
+    'openai',
+    'granted'
+  )$$,
+  'the owner can grant AI processing consent'
+);
+select is(
+  (select consent_status from public.academic_ai_processing_consents
+   where owner_id = '13131313-1313-4131-8131-131313131313'
+   order by created_at desc, id desc limit 1),
+  'granted',
+  'the granted consent event is owner readable'
+);
 select is(
   (select count(*)::integer from public.academic_requirement_candidates), 1,
   'the owner can read their candidate'
