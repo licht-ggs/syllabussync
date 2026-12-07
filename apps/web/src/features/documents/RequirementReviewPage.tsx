@@ -10,6 +10,7 @@ import {
   type Subject,
 } from "@syllabussync/shared";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { apiUrl } from "../../lib/api";
 import { useAuth } from "../auth/useAuth";
 import { resolveLocalDateTime } from "../tasks/task-date-time.js";
 import { NavigationGuardContext } from "../../app/NavigationGuardContext";
@@ -73,10 +74,10 @@ export function RequirementReviewPage() {
       workspaceResponse,
       taskResponse,
     ] = await Promise.all([
-      fetch(`/api/documents/${documentId}`, { headers }),
-      fetch(`/api/documents/${documentId}/candidates`, { headers }),
-      fetch("/api/academic/workspace", { headers }),
-      fetch("/api/tasks?limit=1", { headers }),
+      fetch(apiUrl(`/api/documents/${documentId}`), { headers }),
+      fetch(apiUrl(`/api/documents/${documentId}/candidates`), { headers }),
+      fetch(apiUrl("/api/academic/workspace"), { headers }),
+      fetch(apiUrl("/api/tasks?limit=1"), { headers }),
     ]);
     if (!documentResponse.ok)
       throw new Error(
@@ -197,7 +198,7 @@ export function RequirementReviewPage() {
       return;
     }
     try {
-      const response = await fetch(`/api/documents/${documentId}/content`, {
+      const response = await fetch(apiUrl(`/api/documents/${documentId}/content`), {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok)
@@ -242,7 +243,7 @@ export function RequirementReviewPage() {
           body.error.issues[0]?.message ?? "Review the candidate details.",
         );
       const response = await fetch(
-        `/api/documents/${documentId}/candidates/${candidate.id}`,
+        apiUrl(`/api/documents/${documentId}/candidates/${candidate.id}`),
         {
           method: "PATCH",
           headers: {
@@ -285,7 +286,7 @@ export function RequirementReviewPage() {
     setNotice(null);
     try {
       const response = await fetch(
-        `/api/documents/${documentId}/candidates/${candidate.id}/reject`,
+        apiUrl(`/api/documents/${documentId}/candidates/${candidate.id}/reject`),
         {
           method: "POST",
           headers: { Authorization: `Bearer ${accessToken}` },
@@ -372,7 +373,7 @@ export function RequirementReviewPage() {
     setNotice(null);
     try {
       const response = await fetch(
-        `/api/documents/${documentId}/candidates/${candidate.id}/approve`,
+        apiUrl(`/api/documents/${documentId}/candidates/${candidate.id}/approve`),
         {
           method: "POST",
           headers: {

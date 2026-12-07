@@ -7,6 +7,7 @@
     "dev": "pnpm --filter @syllabussync/shared build && tsx watch src/server.ts",
     "dev:server": "tsx watch src/server.ts",
     "dev:worker": "tsx watch src/worker.ts",
+    "start": "node dist/server.js",
     "worker": "node dist/worker.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",

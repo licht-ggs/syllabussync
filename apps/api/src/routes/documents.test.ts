@@ -389,4 +389,84 @@ describe("document API operations", () => {
     });
     expect(client.from).not.toHaveBeenCalled();
   });
+
+  it("prepares and completes a direct 20 MiB upload without sending file bytes through the API", async () => {
+    const uploading = {
+      id: "11111111-1111-4111-8111-111111111111",
+      owner_id: ownerId,
+      subject_id: null,
+      filename: "Large-Syllabus.pdf",
+      content_type: "application/pdf",
+      file_size: 20 * 1024 * 1024,
+      sha256: "b".repeat(64),
+      page_count: 1,
+      unit_type: "page",
+      unit_count: 1,
+      processing_status: "uploading",
+      created_at: "2026-11-20T00:00:00.000Z",
+      updated_at: "2026-11-20T00:00:00.000Z",
+    };
+    const uploaded = { ...uploading, processing_status: "uploaded" };
+    let generatedId = "";
+    const documentQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockImplementation(async () => ({
+        data: {
+          id: generatedId,
+          storage_path: `${ownerId}/${generatedId}.pdf`,
+          processing_status: "uploading",
+        },
+        error: null,
+      })),
+    };
+    const client = {
+      from: vi.fn().mockReturnValue(documentQuery),
+      rpc: vi
+        .fn()
+        .mockImplementation(
+          async (functionName: string, args: Record<string, unknown>) => {
+            if (functionName === "register_academic_document_v2") {
+              generatedId = String(args.p_id);
+              return { data: { ...uploading, id: generatedId }, error: null };
+            }
+            if (functionName === "set_academic_document_upload_status") {
+              return { data: { ...uploaded, id: generatedId }, error: null };
+            }
+            return { data: { id: "job-1" }, error: null };
+          },
+        ),
+      storage: {
+        from: vi.fn().mockReturnValue({
+          list: vi
+            .fn()
+            .mockImplementation(async () => ({
+              data: [{ name: `${generatedId}.pdf` }],
+              error: null,
+            })),
+        }),
+      },
+    };
+
+    const app = authenticatedApp(client);
+    const prepare = await request(app)
+      .post("/api/documents/prepare-upload")
+      .send({
+        filename: "Large-Syllabus.pdf",
+        content_type: "application/pdf",
+        file_size: 20 * 1024 * 1024,
+        sha256: "b".repeat(64),
+      });
+
+    expect(prepare.status).toBe(201);
+    expect(prepare.body.storage_bucket).toBe("academic-documents");
+    expect(prepare.body.storage_path).toBe(`${ownerId}/${generatedId}.pdf`);
+
+    const complete = await request(app)
+      .post(`/api/documents/${generatedId}/complete-upload`)
+      .send({ status: "uploaded" });
+
+    expect(complete.status).toBe(200);
+    expect(complete.body.processing_status).toBe("queued");
+  });
 });

@@ -70,6 +70,46 @@ export const envSchema = z
       .enum(["none", "standard", "zdr", "modified_abuse_monitoring"])
       .optional()
       .default("none"),
+    CORS_ORIGIN: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z
+        .string()
+        .optional()
+        .transform((value) =>
+          value
+            ? value
+                .split(",")
+                .map((origin) => origin.trim())
+                .filter(Boolean)
+            : [],
+        )
+        .superRefine((origins, context) => {
+          for (const origin of origins) {
+            try {
+              const url = new URL(origin);
+              if (
+                !["http:", "https:"].includes(url.protocol) ||
+                url.pathname !== "/" ||
+                url.search ||
+                url.hash
+              ) {
+                context.addIssue({
+                  code: "custom",
+                  message: `Invalid CORS_ORIGIN entry: ${origin}`,
+                });
+              }
+            } catch {
+              context.addIssue({
+                code: "custom",
+                message: `Invalid CORS_ORIGIN URL: ${origin}`,
+              });
+            }
+          }
+        })
+        .transform((origins) =>
+          origins.map((origin) => new URL(origin).origin),
+        ),
+    ),
   })
   .superRefine((env, context) => {
     if (Boolean(env.SUPABASE_URL) !== Boolean(env.SUPABASE_PUBLISHABLE_KEY)) {

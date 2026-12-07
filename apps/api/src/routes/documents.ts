@@ -43,6 +43,36 @@ const uuidSchema = z.string().uuid();
 const documentWithStoragePathSchema = documentSchema.extend({
   storage_path: z.string().min(1),
 });
+const prepareUploadBodySchema = z
+  .object({
+    filename: z.string().trim().min(1).max(255),
+    content_type: z.enum([PDF_CONTENT_TYPE, PPTX_CONTENT_TYPE]),
+    file_size: z.number().int().min(1).max(MAX_FILE_BYTES),
+    sha256: z
+      .string()
+      .trim()
+      .regex(/^[0-9a-f]{64}$/i)
+      .transform((value) => value.toLowerCase()),
+    unit_count: z.number().int().min(1).max(MAX_PAGES).default(1),
+    subject_id: z.string().uuid().nullable().optional().default(null),
+  })
+  .strict();
+const prepareRetryUploadBodySchema = z
+  .object({
+    content_type: z.enum([PDF_CONTENT_TYPE, PPTX_CONTENT_TYPE]),
+    file_size: z.number().int().min(1).max(MAX_FILE_BYTES),
+    sha256: z
+      .string()
+      .trim()
+      .regex(/^[0-9a-f]{64}$/i)
+      .transform((value) => value.toLowerCase()),
+  })
+  .strict();
+const completeUploadBodySchema = z
+  .object({
+    status: z.enum(["uploaded", "upload_failed"]),
+  })
+  .strict();
 type ClientFactory = typeof createSupabaseClient;
 
 function getContentType(value: string | undefined) {
@@ -296,6 +326,198 @@ export function createDocumentRouter(
     if (!library.success)
       return sendError(response, 500, "Documents could not be loaded.");
     response.json(library.data);
+  });
+
+  router.post("/prepare-upload", async (request, response) => {
+    const client = getClient(request, response, clientFactory);
+    if (!client || !request.authUser) return;
+    const parsedBody = prepareUploadBodySchema.safeParse(request.body);
+    if (!parsedBody.success)
+      return sendError(response, 400, "Invalid document upload metadata.");
+
+    const { content_type: contentType, file_size: fileSize, sha256 } =
+      parsedBody.data;
+    const filename = parseFilename(
+      encodeURIComponent(parsedBody.data.filename),
+      contentType,
+    );
+    if (!filename)
+      return sendError(response, 400, "Choose a valid document filename.");
+
+    if (parsedBody.data.subject_id) {
+      const { data: subject, error } = await client
+        .from("subjects")
+        .select("id")
+        .eq("id", parsedBody.data.subject_id)
+        .eq("user_id", request.authUser.id)
+        .maybeSingle();
+      if (error)
+        return sendError(
+          response,
+          500,
+          "The selected subject could not be verified.",
+        );
+      if (!subject) return sendError(response, 404, "Subject not found.");
+    }
+
+    const id = randomUUID();
+    const format = supportedFormats[contentType];
+    const storagePath = `${request.authUser.id}/${id}${format.extension}`;
+    const { data: registered, error: registerError } = await client.rpc(
+      "register_academic_document_v2",
+      {
+        p_id: id,
+        p_subject_id: parsedBody.data.subject_id,
+        p_filename: filename,
+        p_content_type: contentType,
+        p_file_size: fileSize,
+        p_sha256: sha256,
+        p_unit_count: parsedBody.data.unit_count,
+        p_storage_path: storagePath,
+      },
+    );
+    if (registerError)
+      return sendError(
+        response,
+        registerError.code === "23505" ? 409 : 500,
+        registerError.code === "23505"
+          ? "This document is already in your library."
+          : "The document could not be registered.",
+      );
+    const registeredDocument = documentSchema.safeParse(registered);
+    if (!registeredDocument.success)
+      return sendError(response, 500, "The document could not be registered.");
+
+    response.status(201).json({
+      document: registeredDocument.data,
+      storage_bucket: BUCKET,
+      storage_path: storagePath,
+    });
+  });
+
+  router.post("/:documentId/prepare-retry-upload", async (request, response) => {
+    const id = parseDocumentId(request.params.documentId, response);
+    const client = getClient(request, response, clientFactory);
+    if (!id || !client || !request.authUser) return;
+    const parsedBody = prepareRetryUploadBodySchema.safeParse(request.body);
+    if (!parsedBody.success)
+      return sendError(response, 400, "Invalid retry upload metadata.");
+
+    const { data: document, error } = await client
+      .from("academic_documents")
+      .select(
+        "id, content_type, file_size, sha256, storage_path, processing_status",
+      )
+      .eq("id", id)
+      .eq("owner_id", request.authUser.id)
+      .maybeSingle();
+    if (error)
+      return sendError(response, 500, "The document could not be loaded.");
+    if (!document) return sendError(response, 404, "Document not found.");
+    if (document.processing_status !== "upload_failed")
+      return sendError(
+        response,
+        409,
+        "This document is not eligible for upload retry.",
+      );
+    if (parsedBody.data.content_type !== document.content_type)
+      return sendError(
+        response,
+        409,
+        "Select the original document format to retry this upload.",
+      );
+    if (
+      parsedBody.data.file_size !== document.file_size ||
+      parsedBody.data.sha256 !== document.sha256
+    )
+      return sendError(
+        response,
+        409,
+        "Select the same document that was originally uploaded.",
+      );
+
+    response.json({
+      storage_bucket: BUCKET,
+      storage_path: document.storage_path,
+    });
+  });
+
+  router.post("/:documentId/complete-upload", async (request, response) => {
+    const id = parseDocumentId(request.params.documentId, response);
+    const client = getClient(request, response, clientFactory);
+    if (!id || !client || !request.authUser) return;
+    const parsedBody = completeUploadBodySchema.safeParse(request.body);
+    if (!parsedBody.success)
+      return sendError(response, 400, "Invalid upload completion status.");
+
+    const { data: document, error } = await client
+      .from("academic_documents")
+      .select("id, storage_path, processing_status")
+      .eq("id", id)
+      .eq("owner_id", request.authUser.id)
+      .maybeSingle();
+    if (error)
+      return sendError(response, 500, "The document could not be loaded.");
+    if (!document) return sendError(response, 404, "Document not found.");
+    if (
+      document.processing_status !== "uploading" &&
+      document.processing_status !== "upload_failed"
+    )
+      return sendError(
+        response,
+        409,
+        "This document upload has already been finalized.",
+      );
+
+    if (parsedBody.data.status === "upload_failed") {
+      const { data: failed, error: failError } = await client.rpc(
+        "set_academic_document_upload_status",
+        {
+          p_id: id,
+          p_status: "upload_failed",
+        },
+      );
+      const parsedFailed = documentSchema.safeParse(failed);
+      if (failError || !parsedFailed.success)
+        return sendError(response, 500, "The upload status could not be updated.");
+      return response.json(parsedFailed.data);
+    }
+
+    const storageParts = document.storage_path.split("/");
+    const objectName = storageParts.pop() ?? "";
+    const folderPrefix = storageParts.join("/");
+    const { data: objects, error: listError } = await client.storage
+      .from(BUCKET)
+      .list(folderPrefix, { search: objectName, limit: 10 });
+    const storedObject = objects?.find((item) => item.name === objectName);
+    if (listError || !storedObject)
+      return sendError(
+        response,
+        409,
+        "The document file was not found in storage. Retry the upload.",
+      );
+
+    const { data: finalized, error: finalizeError } = await client.rpc(
+      "set_academic_document_upload_status",
+      {
+        p_id: id,
+        p_status: "uploaded",
+      },
+    );
+    const parsed = documentSchema.safeParse(finalized);
+    if (finalizeError || !parsed.success)
+      return sendError(
+        response,
+        503,
+        "The file was stored, but its status could not be confirmed. Refresh your document list before retrying.",
+      );
+    const queued = await client.rpc("queue_academic_document_processing", {
+      p_document_id: id,
+    });
+    response.json({
+      ...parsed.data,
+      processing_status: queued.error ? "uploaded" : "queued",
+    });
   });
 
   router.post(

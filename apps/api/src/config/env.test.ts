@@ -111,4 +111,22 @@ describe("envSchema", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("parses valid comma-separated CORS_ORIGIN values and rejects paths or queries", () => {
+    const parsed = envSchema.safeParse({
+      CORS_ORIGIN: "https://app.vercel.app/, http://localhost:5173",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.CORS_ORIGIN).toEqual([
+        "https://app.vercel.app",
+        "http://localhost:5173",
+      ]);
+    }
+    expect(
+      envSchema.safeParse({
+        CORS_ORIGIN: "https://app.vercel.app/path",
+      }).success,
+    ).toBe(false);
+  });
 });

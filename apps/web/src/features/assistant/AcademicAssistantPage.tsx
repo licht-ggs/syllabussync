@@ -6,6 +6,7 @@ import {
 } from "@syllabussync/shared";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { apiUrl } from "../../lib/api";
 import { useAuth } from "../auth/useAuth";
 
 async function readError(response: Response, fallback: string) {
@@ -28,7 +29,7 @@ export function AcademicAssistantPage() {
 
   const loadStatus = useCallback(async () => {
     if (!accessToken) throw new Error("Your session is unavailable.");
-    const response = await fetch("/api/academic-assistant/status", {
+    const response = await fetch(apiUrl("/api/academic-assistant/status"), {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!response.ok)
@@ -73,7 +74,7 @@ export function AcademicAssistantPage() {
     setErrorMessage(null);
     setAnswer(null);
     try {
-      const response = await fetch("/api/academic-assistant/consent", {
+      const response = await fetch(apiUrl("/api/academic-assistant/consent"), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -108,7 +109,7 @@ export function AcademicAssistantPage() {
     setErrorMessage(null);
     setAnswer(null);
     try {
-      const response = await fetch("/api/academic-assistant/query", {
+      const response = await fetch(apiUrl("/api/academic-assistant/query"), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,

@@ -1,3 +1,4 @@
+import { apiUrl } from "../../lib/api";
 import {
   academicWorkspaceSchema,
   taskHistoryListResponseSchema,
@@ -70,7 +71,7 @@ async function apiRequest(
   method = "GET",
   body?: unknown,
 ): Promise<unknown> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers: {
       Authorization: `Bearer ${token}`,

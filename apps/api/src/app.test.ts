@@ -1,6 +1,6 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { app } from "./app.js";
+import { app, createApp } from "./app.js";
 
 describe("API", () => {
   it("reports API process health without claiming database health", async () => {
@@ -39,5 +39,30 @@ describe("API", () => {
 
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ error: "Request failed" });
+  });
+
+  it("allows configured CORS origins and exposes Retry-After", async () => {
+    const corsApp = createApp({
+      allowedOrigins: ["https://syllabussync.vercel.app"],
+    });
+
+    const preflight = await request(corsApp)
+      .options("/api/academic-assistant/query")
+      .set("Origin", "https://syllabussync.vercel.app");
+
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe(
+      "https://syllabussync.vercel.app",
+    );
+    expect(preflight.headers["access-control-expose-headers"]).toBe(
+      "Retry-After",
+    );
+
+    const disallowed = await request(corsApp)
+      .get("/api/health")
+      .set("Origin", "https://untrusted.example.com");
+
+    expect(disallowed.status).toBe(200);
+    expect(disallowed.headers["access-control-allow-origin"]).toBeUndefined();
   });
 });

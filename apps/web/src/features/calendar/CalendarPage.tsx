@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { taskListResponseSchema, type Task } from "@syllabussync/shared";
+import { apiUrl } from "../../lib/api";
 import { useAuth } from "../auth/useAuth";
 
 const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -38,7 +39,7 @@ export function CalendarPage({ now = new Date() }: { now?: Date }) {
       } = await client.auth.getSession();
       if (error || !currentSession) throw new Error("Session unavailable.");
       const response = await fetch(
-        "/api/tasks?view=active&limit=100&sort=due_date_asc",
+        apiUrl("/api/tasks?view=active&limit=100&sort=due_date_asc"),
         {
           headers: {
             Authorization: `Bearer ${currentSession.access_token}`,

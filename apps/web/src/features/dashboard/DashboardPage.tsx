@@ -7,6 +7,7 @@ import {
   type Profile,
   type Task,
 } from "@syllabussync/shared";
+import { apiUrl } from "../../lib/api";
 import { useAuth } from "../auth/useAuth";
 import { FormMessage } from "../auth/components/AuthLayout";
 import { AcademicWorkspace } from "./AcademicWorkspace";
@@ -71,11 +72,11 @@ export function DashboardPage({ now = new Date() }: { now?: Date }) {
       };
       const [profileResponse, taskResponse, workspaceResponse] =
         await Promise.all([
-          fetch("/api/profile", { headers }).catch(() => null),
-          fetch("/api/tasks?view=active&limit=100&sort=due_date_asc", {
+          fetch(apiUrl("/api/profile"), { headers }).catch(() => null),
+          fetch(apiUrl("/api/tasks?view=active&limit=100&sort=due_date_asc"), {
             headers,
           }),
-          fetch("/api/academic/workspace", { headers }),
+          fetch(apiUrl("/api/academic/workspace"), { headers }),
         ]);
       if (profileResponse?.status === 401) {
         await profileClient.auth.signOut();

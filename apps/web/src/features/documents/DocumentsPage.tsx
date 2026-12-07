@@ -10,6 +10,7 @@ import {
   type DocumentLibraryItem,
   type Subject,
 } from "@syllabussync/shared";
+import { apiUrl } from "../../lib/api";
 import { useAuth } from "../auth/useAuth";
 import { useNavigate } from "react-router-dom";
 
@@ -43,9 +44,19 @@ async function readError(response: Response, fallback: string) {
   return body?.error ?? fallback;
 }
 
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+async function computeSha256Hex(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export function DocumentsPage() {
   const navigate = useNavigate();
-  const { session } = useAuth();
+  const { client, session } = useAuth();
   const accessToken = session?.access_token;
   const [documents, setDocuments] = useState<DocumentLibraryItem[]>([]);
   const [selectedPages, setSelectedPages] = useState<
@@ -70,8 +81,8 @@ export function DocumentsPage() {
     if (!accessToken) throw new Error("Your session is unavailable.");
     const headers = { Authorization: `Bearer ${accessToken}` };
     const [documentsResponse, workspaceData, aiStatusData] = await Promise.all([
-      fetch("/api/documents", { headers }),
-      fetch("/api/academic/workspace", { headers })
+      fetch(apiUrl("/api/documents"), { headers }),
+      fetch(apiUrl("/api/academic/workspace"), { headers })
         .then(async (response) => {
           if (!response.ok) return null;
           const parsed = academicWorkspaceSchema.safeParse(
@@ -80,7 +91,7 @@ export function DocumentsPage() {
           return parsed.success ? parsed.data : null;
         })
         .catch(() => null),
-      fetch("/api/documents/ai-processing/status", { headers })
+      fetch(apiUrl("/api/documents/ai-processing/status"), { headers })
         .then(async (response) => {
           if (!response.ok) return null;
           const parsed = aiProcessingStatusSchema.safeParse(
@@ -159,7 +170,7 @@ export function DocumentsPage() {
     setErrorMessage(null);
     setNotice(null);
     try {
-      const response = await fetch("/api/documents/ai-processing/consent", {
+      const response = await fetch(apiUrl("/api/documents/ai-processing/consent"), {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -200,33 +211,115 @@ export function DocumentsPage() {
       setErrorMessage("Choose a valid PDF or PowerPoint file.");
       return;
     }
+    if (file.size < 1 || file.size > MAX_UPLOAD_BYTES) {
+      setErrorMessage("Choose a document up to 20 MiB.");
+      return;
+    }
     setIsUploading(true);
     setErrorMessage(null);
     setNotice(null);
     try {
-      const response = await fetch("/api/documents", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": contentType,
-          "X-Document-Filename": encodeURIComponent(file.name),
-          ...(selectedSubjectId ? { "X-Subject-Id": selectedSubjectId } : {}),
-        },
-        body: file,
-      });
-      if (!response.ok)
-        throw new Error(
-          await readError(
-            response,
-            "The academic material could not be uploaded.",
-          ),
+      let uploaded: AcademicDocument;
+      if (client) {
+        const sha256 = await computeSha256Hex(file);
+        const prepareResponse = await fetch(
+          apiUrl("/api/documents/prepare-upload"),
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              filename: file.name,
+              content_type: contentType,
+              file_size: file.size,
+              sha256,
+              unit_count: 1,
+              subject_id: selectedSubjectId || null,
+            }),
+          },
         );
+        if (!prepareResponse.ok)
+          throw new Error(
+            await readError(
+              prepareResponse,
+              "The academic material could not be uploaded.",
+            ),
+          );
+        const prepared = (await prepareResponse.json()) as {
+          document: AcademicDocument;
+          storage_bucket: string;
+          storage_path: string;
+        };
+        const { error: storageError } = await client.storage
+          .from(prepared.storage_bucket)
+          .upload(prepared.storage_path, file, {
+            contentType,
+            upsert: false,
+          });
+        if (storageError) {
+          await fetch(
+            apiUrl(`/api/documents/${prepared.document.id}/complete-upload`),
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ status: "upload_failed" }),
+            },
+          ).catch(() => null);
+          throw new Error(
+            "The document could not be stored. You can delete this failed upload and try again.",
+          );
+        }
+        const completeResponse = await fetch(
+          apiUrl(`/api/documents/${prepared.document.id}/complete-upload`),
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status: "uploaded" }),
+          },
+        );
+        if (!completeResponse.ok)
+          throw new Error(
+            await readError(
+              completeResponse,
+              "The file was stored, but its status could not be confirmed. Refresh your document list before retrying.",
+            ),
+          );
+        uploaded = (await completeResponse.json()) as AcademicDocument;
+      } else {
+        const response = await fetch(apiUrl("/api/documents"), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": contentType,
+            "X-Document-Filename": encodeURIComponent(file.name),
+            ...(selectedSubjectId
+              ? { "X-Subject-Id": selectedSubjectId }
+              : {}),
+          },
+          body: file,
+        });
+        if (!response.ok)
+          throw new Error(
+            await readError(
+              response,
+              "The academic material could not be uploaded.",
+            ),
+          );
+        uploaded = (await response.json()) as AcademicDocument;
+      }
       setFile(null);
       const input = document.getElementById(
         "academic-material",
       ) as HTMLInputElement | null;
       if (input) input.value = "";
-      const uploaded = (await response.json()) as AcademicDocument;
       setNotice(
         uploaded.processing_status === "queued"
           ? "Academic material uploaded. Text extraction is queued."
@@ -256,7 +349,7 @@ export function DocumentsPage() {
     setBusyDocumentId(item.id);
     setErrorMessage(null);
     try {
-      const response = await fetch(`/api/documents/${item.id}/content`, {
+      const response = await fetch(apiUrl(`/api/documents/${item.id}/content`), {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok)
@@ -293,7 +386,7 @@ export function DocumentsPage() {
     setErrorMessage(null);
     setNotice(null);
     try {
-      const response = await fetch(`/api/documents/${item.id}/process`, {
+      const response = await fetch(apiUrl(`/api/documents/${item.id}/process`), {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -319,7 +412,7 @@ export function DocumentsPage() {
     setBusyDocumentId(item.id);
     setErrorMessage(null);
     try {
-      const response = await fetch(`/api/documents/${item.id}/pages`, {
+      const response = await fetch(apiUrl(`/api/documents/${item.id}/pages`), {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!response.ok)
@@ -351,7 +444,7 @@ export function DocumentsPage() {
     setErrorMessage(null);
     setNotice(null);
     try {
-      const response = await fetch(`/api/documents/${item.id}`, {
+      const response = await fetch(apiUrl(`/api/documents/${item.id}`), {
         method: "DELETE",
         headers: { Authorization: `Bearer ${accessToken}` },
       });
@@ -385,22 +478,84 @@ export function DocumentsPage() {
       setErrorMessage("Choose the original document format to retry upload.");
       return;
     }
+    if (retryFile.size < 1 || retryFile.size > MAX_UPLOAD_BYTES) {
+      setErrorMessage("Choose a document up to 20 MiB.");
+      return;
+    }
     setBusyDocumentId(item.id);
     setErrorMessage(null);
     try {
-      const response = await fetch(`/api/documents/${item.id}/retry-upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": contentType,
-        },
-        body: retryFile,
-      });
-      if (!response.ok)
-        throw new Error(
-          await readError(response, "The upload could not be retried."),
+      let parsed: AcademicDocument;
+      if (client) {
+        const sha256 = await computeSha256Hex(retryFile);
+        const prepareResponse = await fetch(
+          apiUrl(`/api/documents/${item.id}/prepare-retry-upload`),
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              content_type: contentType,
+              file_size: retryFile.size,
+              sha256,
+            }),
+          },
         );
-      const parsed = (await response.json()) as AcademicDocument;
+        if (!prepareResponse.ok)
+          throw new Error(
+            await readError(prepareResponse, "The upload could not be retried."),
+          );
+        const prepared = (await prepareResponse.json()) as {
+          storage_bucket: string;
+          storage_path: string;
+        };
+        const { error: storageError } = await client.storage
+          .from(prepared.storage_bucket)
+          .upload(prepared.storage_path, retryFile, {
+            contentType,
+            upsert: false,
+          });
+        if (storageError)
+          throw new Error("The document is still unavailable. Retry later.");
+        const completeResponse = await fetch(
+          apiUrl(`/api/documents/${item.id}/complete-upload`),
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status: "uploaded" }),
+          },
+        );
+        if (!completeResponse.ok)
+          throw new Error(
+            await readError(
+              completeResponse,
+              "The file was stored, but its status could not be confirmed.",
+            ),
+          );
+        parsed = (await completeResponse.json()) as AcademicDocument;
+      } else {
+        const response = await fetch(
+          apiUrl(`/api/documents/${item.id}/retry-upload`),
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": contentType,
+            },
+            body: retryFile,
+          },
+        );
+        if (!response.ok)
+          throw new Error(
+            await readError(response, "The upload could not be retried."),
+          );
+        parsed = (await response.json()) as AcademicDocument;
+      }
       setDocuments((current) =>
         current.map((document) =>
           document.id === item.id ? { ...document, ...parsed } : document,

@@ -1,3 +1,4 @@
+import { apiUrl } from "../../lib/api";
 import {
   useCallback,
   useEffect,
@@ -80,7 +81,7 @@ class ApiRequestError extends Error {
 }
 
 async function fetchWorkspace(accessToken: string): Promise<AcademicWorkspace> {
-  const response = await fetch("/api/academic/workspace", {
+  const response = await fetch(apiUrl("/api/academic/workspace"), {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!response.ok) {
@@ -101,7 +102,7 @@ async function sendRequest(
   method: RequestMethod,
   body?: unknown,
 ): Promise<unknown> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers: {
       Authorization: `Bearer ${accessToken}`,

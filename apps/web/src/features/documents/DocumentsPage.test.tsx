@@ -326,4 +326,95 @@ describe("DocumentsPage", () => {
       fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
     ).toBe(false);
   });
+
+  it("uploads directly to Supabase Storage when a Supabase browser client is available", async () => {
+    const uploadMock = vi.fn().mockResolvedValue({ error: null });
+    const storageClient = {
+      storage: {
+        from: vi.fn().mockReturnValue({
+          upload: uploadMock,
+        }),
+      },
+    } as unknown as AuthContextValue["client"];
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/documents/prepare-upload") {
+          return response(
+            {
+              document: { ...documentRow, processing_status: "uploading" },
+              storage_bucket: "academic-documents",
+              storage_path: `${documentRow.owner_id}/${documentRow.id}.pdf`,
+            },
+            201,
+          );
+        }
+        if (url === `/api/documents/${documentRow.id}/complete-upload`) {
+          return response({ ...documentRow, processing_status: "queued" });
+        }
+        if (url === "/api/documents") return response([]);
+        if (url === "/api/documents/ai-processing/status") {
+          return response({
+            enabled: false,
+            provider_category: "openai",
+            model: "gpt-4.1-mini",
+            disclosure_version: "syllabussync-ai-v1",
+            consent_status: null,
+            consented_at: null,
+          });
+        }
+        return response({
+          academic_years: [],
+          academic_periods: [],
+          subjects: [],
+          current_academic_period_id: null,
+        });
+      });
+    const auth: AuthContextValue = {
+      client: storageClient,
+      configurationError: null,
+      initializationError: null,
+      isLoading: false,
+      recoveryPending: false,
+      session: {
+        access_token: "test-token",
+        user: { email: "student@example.edu" },
+      } as Session,
+      setRecoveryPending: () => undefined,
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter>
+          <DocumentsPage />
+        </MemoryRouter>
+      </AuthContext.Provider>,
+    );
+    await screen.findByText("You haven’t uploaded academic materials yet.");
+
+    const fileInput = screen.getByLabelText("PDF or PPTX file");
+    const pdfFile = new File(["%PDF-1.4"], "Direct.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(pdfFile, "arrayBuffer", {
+      value: async () => new TextEncoder().encode("%PDF-1.4").buffer,
+    });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+    fireEvent.submit(
+      screen.getByRole("button", { name: "Upload material" }).closest("form")!,
+    );
+
+    await waitFor(() => expect(uploadMock).toHaveBeenCalledOnce());
+    expect(uploadMock).toHaveBeenCalledWith(
+      `${documentRow.owner_id}/${documentRow.id}.pdf`,
+      pdfFile,
+      { contentType: "application/pdf", upsert: false },
+    );
+    expect(
+      await screen.findByText(
+        "Academic material uploaded. Text extraction is queued.",
+      ),
+    ).toBeTruthy();
+  });
 });
